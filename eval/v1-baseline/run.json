@@ -1,0 +1,24 @@
+{
+  "id": "b490916c-af0e-4236-85bd-f9f3c6d388d1",
+  "label": "v1 baseline",
+  "test_set_version": "v1-50",
+  "agent_settings": {
+    "model": "claude-sonnet-5-6",
+    "top_k": 5,
+    "effort": "low",
+    "version": "v1",
+    "fallbacks": "default (server-side, on refusal only)",
+    "retrieval": "dense only (cosine, HNSW), question text only (history not used for search)",
+    "max_tokens": 4000,
+    "code_version": "v1.1-2026-12-26",
+    "prompt_version": "v1-2026-12-25",
+    "embedding_model": "gte-small (Supabase.ai, mean_pool: true, normalize: true)",
+    "price_usd_per_mtok": {
+      "input": 2,
+      "output": 10
+    }
+  },
+  "prompt_version": "v1-2026-12-25",
+  "started_at": "2026-12-27T10:03:41.0289+00:00",
+  "finished_at": "2026-12-27T10:14:07.691+00:00"
+}

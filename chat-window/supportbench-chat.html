@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SupportBench chat</title>
+<!--
+  SupportBench chat window + scorer runner (Dec 26, 2026).
+  Open this file in Chrome on your laptop (double-click it). Nothing to install.
+  It calls the "ask" and "run-eval" Edge Functions with ?forceFunctionRegion=eu-west-1,
+  so they run in Ireland next to the database.
+
+  Before you open it, fill in PROJECT_URL and ANON_KEY near the top of the <script> below with
+  YOUR project's URL and PUBLIC anon key (safe in a page: with RLS on, it can't read any table).
+  Never put the service-role key here. What protects your Claude credit:
+    1. the daily question limit (app_settings.daily_question_limit, 200 by default), and
+    2. optional: an access code. Add an Edge Function secret named CHAT_ACCESS_KEY in the
+       Supabase dashboard, then type the same code in Settings on this page.
+-->
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#04140d);--ink:light-dark(#0b1a12,#e8f5ee);--soft:light-dark(#5b6b63,#9fb5aa);--line:light-dark(#dfe7e2,#1d3a2c);--panel:light-dark(#f3f8f5,#0a2418);--green:#00a86b;--pink:light-dark(#ffd6e0,#5a2232);--warn:light-dark(#9a5b00,#ffc46b);--bad:light-dark(#b3261e,#ff8a80)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+header{background:var(--green);color:#fff;padding:14px 20px;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+header h1{font-size:22px;margin:0;flex:1}
+header small{opacity:.9}
+nav button{background:transparent;color:#fff;border:1px solid #ffffff88;border-radius:8px;padding:8px 14px;font:inherit;cursor:pointer;min-height:40px}
+nav button[aria-selected=true]{background:#fff;color:#0b1a12}
+main{max-width:980px;margin:0 auto;padding:16px}
+.bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;font-size:14px;color:var(--soft);margin-bottom:12px}
+.pill{border:1px solid var(--line);border-radius:999px;padding:2px 10px}
+#log{display:flex;flex-direction:column;gap:14px;min-height:40vh}
+.msg{max-width:780px;padding:12px 14px;border-radius:12px;white-space:pre-wrap}
+.me{align-self:flex-end;background:var(--pink)}
+.bot{align-self:flex-start;background:var(--panel);border:1px solid var(--line)}
+.meta{font-size:13px;color:var(--soft);margin-top:8px;white-space:normal}
+.meta a{color:inherit}
+.tag{display:inline-block;font-size:12px;font-weight:600;border-radius:6px;padding:1px 8px;margin-right:6px;background:var(--green);color:#fff}
+.tag.handoff{background:#c2410c}.tag.dont_know{background:#7c3aed}.tag.decline{background:#475569}.tag.clarify{background:#0369a1}.tag.limit_reached,.tag.error{background:var(--bad)}
+details{margin-top:6px}
+form{display:flex;gap:8px;margin-top:16px;position:sticky;bottom:0;background:var(--bg);padding:10px 0}
+input,textarea,select{font:inherit;font-size:16px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink)}
+textarea{flex:1;resize:vertical;min-height:48px}
+button.main{background:var(--green);color:#fff;border:0;border-radius:10px;padding:0 18px;font:inherit;font-weight:600;cursor:pointer;min-height:48px}
+button.ghost{background:transparent;color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:8px 14px;font:inherit;cursor:pointer;min-height:44px}
+button:disabled{opacity:.5;cursor:wait}
+:focus-visible{outline:3px solid var(--green);outline-offset:2px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:14px}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:end}
+.row label{display:flex;flex-direction:column;font-size:14px;gap:4px;flex:1 1 200px}
+pre{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px;overflow-x:auto;font-size:13px;max-height:420px}
+.hidden{display:none}
+.err{color:var(--bad)}
+@media (prefers-reduced-motion:no-preference){.msg{animation:in .15s ease-out}@keyframes in{from{opacity:0;transform:translateY(4px)}}}
+</style>
+</head>
+<body>
+<header>
+  <h1>SupportBench <small>v1 agent · Mattermost help docs</small></h1>
+  <nav role="tablist">
+    <button role="tab" id="tab-chat" aria-selected="true">Chat</button>
+    <button role="tab" id="tab-scorer" aria-selected="false">Scorer</button>
+    <button role="tab" id="tab-settings" aria-selected="false">Settings</button>
+  </nav>
+</header>
+
+<main>
+  <section id="view-chat">
+    <div class="bar">
+      <span class="pill" id="usage">Today: checking…</span>
+      <span class="pill" id="regionPill">Region: unknown until first answer</span>
+      <button class="ghost" id="newChat" type="button">New conversation</button>
+    </div>
+    <div id="log" aria-live="polite"></div>
+    <form id="ask">
+      <textarea id="q" maxlength="2000" placeholder="Ask how to do something in Mattermost, e.g. how do i stop pings from one channel" required></textarea>
+      <button class="main" id="send" type="submit">Send</button>
+    </form>
+  </section>
+
+  <section id="view-scorer" class="hidden">
+    <div class="card">
+      <p style="margin-top:0">Sends all 50 test questions through the agent and saves each answer, its action, sources, scores, speed, cost and Langfuse trace id into the <b>eval_results</b> table. It only collects answers. Grading them is a separate step.</p>
+      <p>About 53 Claude calls (the 3 memory questions ask their first turn too), roughly $0.45 to $0.55 in total, about 10 minutes. Each batch does up to 8 questions with a pause between them so a new Anthropic account stays under its per-minute limit. Keep this tab open while it runs.</p>
+      <div class="row">
+        <label>Run label <input id="label" value="v1 baseline"></label>
+        <label>Continue an existing run (run id, optional) <input id="runId" placeholder="leave empty for a new run"></label>
+      </div>
+      <div class="row" style="margin-top:12px">
+        <button class="main" id="startRun" type="button">Run the 50 questions</button>
+        <button class="ghost" id="stopRun" type="button" disabled>Stop after this batch</button>
+      </div>
+    </div>
+    <pre id="runLog">Not started.</pre>
+  </section>
+
+  <section id="view-settings" class="hidden">
+    <div class="card">
+      <div class="row">
+        <label>Access code (only if you added the CHAT_ACCESS_KEY secret in Supabase)
+          <input id="code" type="password" autocomplete="off" placeholder="empty = no code">
+        </label>
+        <button class="ghost" id="saveCode" type="button">Save on this computer</button>
+      </div>
+      <p class="meta">Stored only in this browser. Leave it empty while no CHAT_ACCESS_KEY secret exists.</p>
+      <button class="ghost" id="health" type="button">Check the agent (no Claude cost)</button>
+    </div>
+    <pre id="healthOut"></pre>
+  </section>
+</main>
+
+<script>
+{
+const PROJECT_URL = ""; // paste YOUR_PROJECT_URL here, e.g. https://<your-project-ref>.supabase.co
+const ANON_KEY = ""; // paste your project's PUBLIC anon / publishable key here (never the service-role key)
+const REGION = "eu-west-1"; // Ireland, same region as the database
+const fn = (name, query = "") => `${PROJECT_URL}/functions/v1/${name}?forceFunctionRegion=${REGION}${query}`;
+
+const $ = (id) => document.getElementById(id);
+const store = { get(k) { try { return localStorage.getItem(k) || ""; } catch { return ""; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
+const headers = () => {
+  const h = { "Content-Type": "application/json", Authorization: `Bearer ${ANON_KEY}`, apikey: ANON_KEY };
+  const code = store.get("sb_access_code"); if (code) h["x-access-code"] = code;
+  return h;
+};
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+
+// ---------- tabs ----------
+const tabs = ["chat", "scorer", "settings"];
+for (const t of tabs) $("tab-" + t).addEventListener("click", () => {
+  for (const u of tabs) { $("tab-" + u).setAttribute("aria-selected", String(u === t)); $("view-" + u).classList.toggle("hidden", u !== t); }
+});
+
+// ---------- usage + health ----------
+async function health() {
+  const r = await fetch(fn("ask"), { headers: headers() });
+  const j = await r.json();
+  const u = j.usage_today || {};
+  $("usage").textContent = `Today: ${u.questions ?? "?"} of ${u.daily_limit ?? "?"} questions used, $${Number(u.cost_usd ?? 0).toFixed(3)} spent`;
+  return j;
+}
+health().catch((e) => { $("usage").textContent = "Couldn't reach the agent: " + e.message; });
+$("health").addEventListener("click", async () => {
+  $("healthOut").textContent = "Checking…";
+  try { $("healthOut").textContent = JSON.stringify(await health(), null, 2); }
+  catch (e) { $("healthOut").textContent = "Failed: " + e.message; }
+});
+$("code").value = store.get("sb_access_code");
+$("saveCode").addEventListener("click", () => { store.set("sb_access_code", $("code").value.trim()); $("saveCode").textContent = "Saved"; });
+
+// ---------- chat ----------
+let history = []; // last turns, sent so follow-ups like "undo that" work
+$("newChat").addEventListener("click", () => { history = []; $("log").replaceChildren(); $("q").focus(); });
+
+function renderAnswer(j) {
+  const box = el("div", "msg bot");
+  box.append(el("div", null, j.answer || j.error || "(no answer)"));
+  const meta = el("div", "meta");
+  meta.append(el("span", "tag " + (j.action || "error"), j.action || "error"));
+  if (j.offer_human) meta.append(el("span", "tag handoff", "offers a person"));
+  if (j.fallback_used) meta.append(el("span", "tag error", "fallback"));
+  if (Array.isArray(j.sources) && j.sources.length) {
+    const s = el("div", null, "Sources: ");
+    j.sources.forEach((u, i) => {
+      if (typeof u !== "string" || !u.startsWith("https://docs.mattermost.com/")) return;
+      const a = el("a", null, u.replace("https://docs.mattermost.com/end-user-guide/", "")); a.href = u; a.target = "_blank"; a.rel = "noopener";
+      if (i) s.append(", "); s.append(a);
+    });
+    meta.append(s);
+  }
+  const L = j.latency_ms || {};
+  if (L.total != null) meta.append(el("div", null, `Speed: ${L.total} ms total (embed ${L.embed}, search ${L.search}, Claude ${L.claude}) · ran in ${j.region} · cost $${Number(j.cost_usd ?? 0).toFixed(4)}`));
+  if (j.trace_id) meta.append(el("div", null, "Langfuse trace: " + j.trace_id));
+  if (Array.isArray(j.retrieved) && j.retrieved.length) {
+    const d = el("details"); d.append(el("summary", null, "What search found (top 5 and scores)"));
+    const ol = el("ol"); j.retrieved.forEach((c) => ol.append(el("li", null, `${c.score} · ${c.doc_title}${c.section ? " > " + c.section : ""}`)));
+    d.append(ol); meta.append(d);
+  }
+  box.append(meta);
+  $("log").append(box); box.scrollIntoView({ block: "end" });
+  if (j.region) $("regionPill").textContent = "Region: " + j.region;
+}
+
+$("ask").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const question = $("q").value.trim(); if (!question) return;
+  $("log").append(el("div", "msg me", question));
+  $("q").value = ""; $("send").disabled = true; $("send").textContent = "Thinking…";
+  try {
+    const r = await fetch(fn("ask"), { method: "POST", headers: headers(), body: JSON.stringify({ question, history, source: "chat-window" }) });
+    const j = await r.json().catch(() => ({ error: `HTTP ${r.status}` }));
+    if (r.status === 401 && !j.answer) j.error = "Access code missing or wrong. Add it in Settings.";
+    renderAnswer(j);
+    if (j.answer && j.action !== "limit_reached") history = [...history, { role: "user", content: question }, { role: "assistant", content: j.answer }].slice(-6);
+  } catch (e) {
+    renderAnswer({ error: "Couldn't reach the agent: " + e.message });
+  } finally {
+    $("send").disabled = false; $("send").textContent = "Send"; health().catch(() => {});
+  }
+});
+$("q").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("ask").requestSubmit(); } });
+
+// ---------- scorer ----------
+let stopAsked = false;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const logLine = (s) => { const p = $("runLog"); p.textContent = (p.textContent === "Not started." ? "" : p.textContent + "\n") + s; p.scrollTop = p.scrollHeight; };
+$("stopRun").addEventListener("click", () => { stopAsked = true; $("stopRun").textContent = "Stopping after this batch…"; });
+$("startRun").addEventListener("click", async () => {
+  stopAsked = false; $("startRun").disabled = true; $("stopRun").disabled = false; $("stopRun").textContent = "Stop after this batch";
+  let runId = $("runId").value.trim();
+  const label = $("label").value.trim();
+  logLine(`--- ${new Date().toLocaleTimeString()} ${runId ? "continuing " + runId : "new run: " + label}`);
+  try {
+    for (let batch = 1; batch <= 20; batch++) {
+      const body = runId ? { run_id: runId } : { label };
+      const r = await fetch(fn("run-eval"), { method: "POST", headers: headers(), body: JSON.stringify(body) });
+      const j = await r.json().catch(() => ({ error: `HTTP ${r.status}` }));
+      if (j.error) { logLine("Error: " + j.error); break; }
+      runId = j.run_id; $("runId").value = runId;
+      const done = (j.processed_now || []).map((p) => `#${p.id} ${p.action || p.status}`).join(", ");
+      logLine(`Batch ${batch}: ${done || "nothing new"} | saved ${j.saved_ok}/${j.total} | this batch $${j.cost_this_call_usd} | run total $${j.run_cost_usd} | ran in ${j.region} | ${j.seconds}s`);
+      if (j.saved_with_error?.length) logLine("  saved with an agent error (will retry next batch): " + j.saved_with_error.join(", "));
+      if (["run_complete", "nothing_left", "daily_limit", "limit_check_failed"].includes(j.stopped_because)) { logLine(j.next); break; }
+      if (stopAsked) { logLine("Stopped. Press the button again to continue this run."); break; }
+      const wait = j.stopped_because === "rate_limited" ? 65000 : 20000;
+      logLine(`  ${j.next} Waiting ${wait / 1000}s…`);
+      await sleep(wait);
+    }
+  } catch (e) {
+    logLine("Couldn't reach the scorer: " + e.message + ". Press the button again to continue the same run.");
+  } finally {
+    $("startRun").disabled = false; $("stopRun").disabled = true; health().catch(() => {});
+  }
+});
+}
+</script>
+</body>
+</html>
